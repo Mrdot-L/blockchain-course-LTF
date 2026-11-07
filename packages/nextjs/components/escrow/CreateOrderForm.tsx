@@ -74,10 +74,10 @@ export const CreateOrderForm = ({ disabled }: { disabled?: boolean }) => {
     <div className="card bg-base-100 shadow-xl">
       <div className="card-body">
         <h2 className="card-title">创建托管订单</h2>
-        <p className="text-xs opacity-60">
+        <div className="text-xs opacity-60">
           托管合约 <Address address={escrowInfo?.address} size="xs" />
           ，结算代币 <Address address={tokenInfo?.address} size="xs" />
-        </p>
+        </div>
 
         <form className="flex flex-col gap-3 mt-2" onSubmit={submit}>
           <label className="form-control w-full">

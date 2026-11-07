@@ -11,7 +11,8 @@ import { useDeployedContractInfo, useSelectedNetwork } from "~~/hooks/scaffold-e
  */
 export const ESCROW_DEPLOY_BLOCK = 2_673_020n;
 const BLOCKS_BATCH_SIZE = 10n;
-const CONCURRENCY = 20;
+const CONCURRENCY = 10;
+const MAX_RETRIES = 3;
 const CACHE_KEY = "escrow-orders-v1";
 
 export type EscrowOrderCreatedEvent = {
@@ -31,33 +32,16 @@ export function useEscrowOrders() {
 
   // 首次加载会把 10 万级区块按 10 块一批扫完，用 sessionStorage 缓存，
   // 避免验收演示时每次刷新都重新扫描。缓存与当前 Escrow 部署绑定。
-  const [cached] = useState<{ orders?: any[]; lastScanned?: string } | null>(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = window.sessionStorage.getItem(CACHE_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [orders, setOrders] = useState<EscrowOrderCreatedEvent[]>(() =>
-    (cached?.orders ?? []).map((item: any) => ({
-      id: BigInt(item.id),
-      buyer: item.buyer,
-      seller: item.seller,
-      blockNumber: BigInt(item.blockNumber),
-      logIndex: Number(item.logIndex),
-      transactionHash: item.transactionHash,
-    })),
-  );
-  const [isLoading, setIsLoading] = useState(!cached);
+  // 注意：缓存只在挂载后读取，保证服务端与客户端首次渲染一致（避免 hydration 报错）。
+  const [orders, setOrders] = useState<EscrowOrderCreatedEvent[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [cacheReady, setCacheReady] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
-  const ordersRef = useRef<EscrowOrderCreatedEvent[]>(orders);
+  const ordersRef = useRef<EscrowOrderCreatedEvent[]>([]);
   const latestBlockRef = useRef<bigint | null>(null);
-  const lastScannedRef = useRef<bigint | null>(cached?.lastScanned ? BigInt(cached.lastScanned) : null);
+  const lastScannedRef = useRef<bigint | null>(null);
   const scanningRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -68,6 +52,35 @@ export function useEscrowOrders() {
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const restored: EscrowOrderCreatedEvent[] = (parsed.orders ?? []).map((item: any) => ({
+          id: BigInt(item.id),
+          buyer: item.buyer,
+          seller: item.seller,
+          blockNumber: BigInt(item.blockNumber),
+          logIndex: Number(item.logIndex),
+          transactionHash: item.transactionHash,
+        }));
+
+        if (restored.length > 0) {
+          ordersRef.current = restored;
+          setOrders(restored);
+          setIsLoading(false);
+        }
+        if (parsed.lastScanned) {
+          lastScannedRef.current = BigInt(parsed.lastScanned);
+        }
+      }
+    } catch {
+      // 缓存损坏时忽略，重新扫描
+    }
+    setCacheReady(true);
   }, []);
 
   const scan = useCallback(async () => {
@@ -97,15 +110,35 @@ export function useEscrowOrders() {
 
         for (let i = 0; i < batches.length; i += CONCURRENCY) {
           const chunk = batches.slice(i, i + CONCURRENCY);
-          const logsByBatch = await Promise.all(
-            chunk.map(batch =>
-              publicClient
-                .getLogs({
+
+          // 每个 10 块批次最多重试 3 次；仍然失败就抛错，
+          // 不推进 lastScanned，避免把失败的区间误当成"没有订单"。
+          const fetchLogs = async (batch: { from: bigint; to: bigint }) => {
+            let lastError: any;
+            for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+              try {
+                return await publicClient.getLogs({
                   address: deployed.address,
                   fromBlock: batch.from,
                   toBlock: batch.to,
-                })
-                .catch(() => []),
+                });
+              } catch (e) {
+                lastError = e;
+                await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+              }
+            }
+            throw lastError;
+          };
+
+          const logsByBatch = await Promise.all(
+            chunk.map(batch =>
+              fetchLogs(batch).catch(e => {
+                throw new Error(
+                  `读取区块 ${batch.from.toString()}–${batch.to.toString()} 失败：${
+                    e?.shortMessage ?? e?.message ?? "Unknown error"
+                  }`,
+                );
+              }),
             ),
           );
 
@@ -186,8 +219,8 @@ export function useEscrowOrders() {
   }, [publicClient, deployed?.address, deployed?.abi]);
 
   useEffect(() => {
-    scan();
-  }, [scan, latestBlock]);
+    if (cacheReady) scan();
+  }, [scan, latestBlock, cacheReady]);
 
   return { orders, isLoading, progress, error, rescan: scan };
 }
