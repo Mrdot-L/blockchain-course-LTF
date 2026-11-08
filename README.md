@@ -1,80 +1,111 @@
-# 🏗 Scaffold-ETH 2
+# 区块链技术与应用 · 大作业（路线 B：托管交易 Escrow）
 
-<h4 align="center">
-  <a href="https://docs.scaffoldeth.io">Documentation</a> |
-  <a href="https://scaffoldeth.io">Website</a>
-</h4>
+基于 Next.js + Wagmi/Viem 的托管交易前端，直接对接实验三已部署的 Escrow 与 LTFToken 合约。
 
-🧪 An open-source, up-to-date toolkit for building decentralized applications (dapps) on the Ethereum blockchain. It's designed to make it easier for developers to create and deploy smart contracts and build user interfaces that interact with those contracts.
+- 仓库地址：<https://github.com/Mrdot-L/blockchain-course-LTF>
+- 必做路线：B（用户前端）
+- 加分项：重入攻击挑战
 
-⚙️ Built using NextJS, RainbowKit, Hardhat, Wagmi, Viem, and Typescript.
+## 1. 功能
 
-- ✅ **Contract Hot Reload**: Your frontend auto-adapts to your smart contract as you edit it.
-- 🪝 **[Custom hooks](https://docs.scaffoldeth.io/hooks/)**: Collection of React hooks wrapper around [wagmi](https://wagmi.sh/) to simplify interactions with smart contracts with typescript autocompletion.
-- 🧱 [**Components**](https://docs.scaffoldeth.io/components/): Collection of common web3 components to quickly build your frontend.
-- 🔥 **Burner Wallet & Local Faucet**: Quickly test your application with a burner wallet and local faucet.
-- 🔐 **Integration with Wallet Providers**: Connect to different wallet providers and interact with the Ethereum network.
+| 功能 | 说明 |
+| --- | --- |
+| 订单列表 | 从链上 `OrderCreated` 事件重建，按区块号与日志序号排序 |
+| 创建订单 | 填写卖家、金额（按“个”）、到期分钟数、描述，自动换算 18 位精度与秒级时间戳 |
+| 一键付款 | 先 `approve` 给 Escrow，等待交易回执后再 `deposit`，两笔都不允许并行 |
+| 确认收货 | 仅买家、且订单为 `Paid` 时显示 |
+| 发起争议 | 仅买家或卖家、且订单为 `Paid` 时显示 |
+| 仲裁 | 仅当前账户等于 `arbiter`、且订单为 `Disputed` 时显示“判给卖家 / 退给买家” |
+| 角色提示 | 页面顶部与订单行显示当前账户在本订单中的角色（买家 / 卖家 / 仲裁人 / 旁观者） |
 
-![Debug Contracts tab](https://github.com/scaffold-eth/scaffold-eth-2/assets/55535804/b237af0c-5027-4849-a5c1-2e31495cccb1)
+订单状态：0 Created（待付款）、1 Paid（已付款）、2 Completed（已完成）、3 Refunded（已退款）、4 Disputed（争议中）。
 
-## Requirements
+## 2. 环境要求
 
-Before you begin, you need to install the following tools:
+- Node.js 20 或更高
+- Yarn（项目使用 Yarn 3.2.3，可通过 `corepack enable` 启用）
+- 浏览器 + MetaMask 插件
+- POTOS 测试网：
+  - Chain ID：`60600`
+  - RPC：`https://rpc-testnet.potos.hk`
+  - 区块浏览器：<https://scan-testnet.potos.hk>
 
-- [Node (>= v20.18.3)](https://nodejs.org/en/download/)
-- Yarn ([v1](https://classic.yarnpkg.com/en/docs/install/) or [v2+](https://yarnpkg.com/getting-started/install))
-- [Git](https://git-scm.com/downloads)
+## 3. 如何运行
 
-## Quickstart
-
-To get started with Scaffold-ETH 2, follow the steps below:
-
-1. Install dependencies if it was skipped in CLI:
-
-```
-cd my-dapp-example
+```bash
+git clone https://github.com/Mrdot-L/blockchain-course-LTF.git
+cd blockchain-course-LTF
 yarn install
-```
-
-2. Run a local network in the first terminal:
-
-```
-yarn chain
-```
-
-This command starts a local Ethereum network using Hardhat. The network runs on your local machine and can be used for testing and development. You can customize the network configuration in `packages/hardhat/hardhat.config.ts`.
-
-3. On a second terminal, deploy the test contract:
-
-```
-yarn deploy
-```
-
-This command deploys a test smart contract to the local network. The contract is located in `packages/hardhat/contracts` and can be modified to suit your needs. The `yarn deploy` command uses the deploy script located in `packages/hardhat/deploy` to deploy the contract to the network. You can also customize the deploy script.
-
-4. On a third terminal, start your NextJS app:
-
-```
 yarn start
 ```
 
-Visit your app on: `http://localhost:3000`. You can interact with your smart contract using the `Debug Contracts` page. You can tweak the app config in `packages/nextjs/scaffold.config.ts`.
+打开 <http://localhost:3000/escrow>，点击 Connect Wallet 连接 MetaMask，并把网络切换到 **POTOS Testnet (60600)**。
 
-Run smart contract test with `yarn hardhat:test`
+说明：订单列表按 POTOS 的限制以 **10 个区块为一批**从 Escrow 部署区块开始扫描，首次加载需要几分钟，页面有进度条；扫描结果缓存在当前标签页的 `sessionStorage`，同一标签页刷新不需要重新扫描。新订单由区块轮询增量补充，也可以点“刷新事件”手动补扫。
 
-- Edit your smart contracts in `packages/hardhat/contracts`
-- Edit your frontend homepage at `packages/nextjs/app/page.tsx`. For guidance on [routing](https://nextjs.org/docs/app/building-your-application/routing/defining-routes) and configuring [pages/layouts](https://nextjs.org/docs/app/building-your-application/routing/pages-and-layouts) checkout the Next.js documentation.
-- Edit your deployment scripts in `packages/hardhat/deploy`
+## 4. 环境变量
 
+路线 B 的运行**不需要任何私钥**，前端只通过 MetaMask 发起签名。
 
-## Documentation
+| 变量 | 是否必需 | 用途 |
+| --- | --- | --- |
+| `__RUNTIME_DEPLOYER_PRIVATE_KEY` | 否 | 仅在用 Hardhat 重新部署合约时需要，只对当前终端有效 |
+| `ALCHEMY_API_KEY` | 否 | 仅在使用主网 fork 时需要 |
 
-Visit our [docs](https://docs.scaffoldeth.io) to learn how to start building with Scaffold-ETH 2.
+如需本地重新部署（本作业不要求，日常运行请勿执行，否则合约地址会变化）：
 
-To know more about its features, check out our [website](https://scaffoldeth.io).
+```bash
+export __RUNTIME_DEPLOYER_PRIVATE_KEY=0x你的私钥
+yarn deploy
+```
 
-## Contributing to Scaffold-ETH 2
+**仓库中不得出现明文私钥。** `packages/hardhat/hardhat.config.ts` 已移除示例私钥兜底值，未设置环境变量时不会配置任何部署账户。
 
-We welcome contributions to Scaffold-ETH 2!
+## 5. 已部署合约（POTOS Testnet，chainId 60600）
 
-Please see [CONTRIBUTING.MD](https://github.com/scaffold-eth/scaffold-eth-2/blob/main/CONTRIBUTING.md) for more information and guidelines for contributing to Scaffold-ETH 2.
+| 合约 | 地址 | 区块浏览器 |
+| --- | --- | --- |
+| Escrow | `0x590709A164Cea83bD007505901b9e3f0A92C66A7` | <https://scan-testnet.potos.hk/address/0x590709A164Cea83bD007505901b9e3f0A92C66A7> |
+| LTFToken | `0x0d57c5a19E4214C49d206fCb3b58A65E2c985fC7` | <https://scan-testnet.potos.hk/address/0x0d57c5a19E4214C49d206fCb3b58A65E2c985fC7> |
+| 仲裁人（EOA） | `0x565dC13E82d4a9A4BDb3Edb8Cdb67B08f48C9a07` | <https://scan-testnet.potos.hk/address/0x565dC13E82d4a9A4BDb3Edb8Cdb67B08f48C9a07> |
+
+## 6. 交易记录表
+
+| 操作 | 交易哈希 | 区块浏览器链接 | 发起账户 |
+| --- | --- | --- | --- |
+| 部署 Escrow（实验三） | `0xd7e387d4d2483a3c25cc29592f6c6dcb43b82f14da6414209300e5a814ca3893` | <https://scan-testnet.potos.hk/tx/0xd7e387d4d2483a3c25cc29592f6c6dcb43b82f14da6414209300e5a814ca3893> | `0xdEF7113c271113B69bdE3032a7F6Fe2a263fCAF5` |
+| createOrder 订单 3 | `0x193e48a5506b12c80d89befc2c70bb310119e7c864e4ff3f3720af3be380027f` | <https://scan-testnet.potos.hk/tx/0x193e48a5506b12c80d89befc2c70bb310119e7c864e4ff3f3720af3be380027f> | `0xdEF7113c271113B69bdE3032a7F6Fe2a263fCAF5` |
+| approve（Escrow 30 LTF） | `0x01f9953845def42ad692e1dc53f1fe9b089619cf67b77561380a11836c845405` | <https://scan-testnet.potos.hk/tx/0x01f9953845def42ad692e1dc53f1fe9b089619cf67b77561380a11836c845405> | `0xdEF7113c271113B69bdE3032a7F6Fe2a263fCAF5` |
+| deposit 订单 3 | `0x274402ad6a3c49a7a97177b0e7e513518c98fb71c5be725fcd0c209ae58e2205` | <https://scan-testnet.potos.hk/tx/0x274402ad6a3c49a7a97177b0e7e513518c98fb71c5be725fcd0c209ae58e2205> | `0xdEF7113c271113B69bdE3032a7F6Fe2a263fCAF5` |
+| dispute 订单 4 | `0xed23c05301374fa105ace1e6e5d447d6343341de36531aa057d35340bc1511ec` | <https://scan-testnet.potos.hk/tx/0xed23c05301374fa105ace1e6e5d447d6343341de36531aa057d35340bc1511ec> | `0xbfe92fd3064502e0F4218879FFBcEA282775133B` |
+| resolve 订单 4（退给买家） | `0x02aa096bd9d18a552a07aff67bc13a482ec2d9e752e7030dfb979430e9e35346` | <https://scan-testnet.potos.hk/tx/0x02aa096bd9d18a552a07aff67bc13a482ec2d9e752e7030dfb979430e9e35346> | `0x565dC13E82d4a9A4BDb3Edb8Cdb67B08f48C9a07` |
+| confirm 订单 3 | `0xfdabff4382b2a6fa7b270c5eae00a11ef70c56621232615b9194e10cc1114f69` | <https://scan-testnet.potos.hk/tx/0xfdabff4382b2a6fa7b270c5eae00a11ef70c56621232615b9194e10cc1114f69> | `0xdEF7113c271113B69bdE3032a7F6Fe2a263fCAF5` |
+| resolve 失败（路线 A 第 6 步） | — | — | 路线 B 无此步骤 |
+
+## 7. 目录结构（本作业相关）
+
+```text
+packages/hardhat/
+  contracts/Escrow.sol              托管交易合约
+  contracts/LTFToken.sol            ERC20 代币
+  test/Escrow.ts                    Escrow 单元测试
+  deployments/potos_testnet/        部署记录
+
+packages/nextjs/
+  app/escrow/page.tsx               页面入口
+  components/escrow/                页面组件（列表、表单、付款、确认、争议、仲裁、角色）
+  hooks/useEscrowOrders.ts          OrderCreated 事件重建与缓存
+  utils/escrowRole.ts               角色判断
+  utils/escrowStatus.ts             状态文字
+  contracts/deployedContracts.ts    合约地址与 ABI
+```
+
+## 8. 自检
+
+```bash
+yarn next:check-types
+yarn next:lint
+yarn next:build
+```
+
+启动后也可以用 `curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/escrow` 检查页面是否返回 200。
